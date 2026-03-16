@@ -41,6 +41,7 @@
    - paddlepaddle
    - paddleocr
    - music21
+   - pytest (开发依赖，用于单元测试)
 
 ## 使用方法
 
@@ -93,6 +94,39 @@ python main.py input/anbianke.jpg --verbose
 - 几何检测参数（圆点半径、线条长度等）
 - MusicXML 参数（默认节拍、速度等）
 
+## 测试
+
+项目包含 133 个单元测试，覆盖所有核心模块。
+
+### 运行测试
+
+```bash
+# 安装测试依赖
+pip install pytest
+
+# 运行所有测试
+python -m pytest tests/ -v
+
+# 运行特定模块测试
+python -m pytest tests/test_config.py -v
+
+# 显示详细输出
+python -m pytest tests/ -v --tb=short
+```
+
+### 测试覆盖
+
+| 模块 | 测试数量 | 测试内容 |
+|------|---------|---------|
+| config.py | 11 | 配置参数验证 |
+| preprocessor.py | 15 | 图像预处理（灰度化、降噪、倾斜校正、二值化）|
+| watermark.py | 9 | 水印去除（HSV颜色过滤）|
+| ocr_recognizer.py | 15 | OCR识别（数字、节拍、调号提取）|
+| geometry_detector.py | 27 | 几何检测（圆点、线条、小节线）|
+| symbol_parser.py | 22 | 符号解析（时值计算、节奏型识别）|
+| musicxml.py | 19 | MusicXML生成 |
+| main.py | 15 | 命令行入口和参数验证 |
+
 ## 项目结构
 
 ```
@@ -100,6 +134,15 @@ jianpu-recognizer/
 ├── main.py                 # 命令行入口
 ├── config.py               # 配置文件
 ├── requirements.txt        # Python 依赖
+├── tests/                  # 单元测试
+│   ├── test_config.py
+│   ├── test_preprocessor.py
+│   ├── test_watermark.py
+│   ├── test_ocr_recognizer.py
+│   ├── test_geometry_detector.py
+│   ├── test_symbol_parser.py
+│   ├── test_musicxml.py
+│   └── test_main.py
 ├── modules/
 │   ├── preprocessor.py     # 图像预处理
 │   ├── watermark.py        # 水印检测/去除
