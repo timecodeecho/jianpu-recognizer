@@ -53,6 +53,7 @@ class OCRRecognizer:
                     }
         return None
 
+
     def extract_key_signature(self, results):
         """提取调号 (如 1=C, 1=G)"""
         key_pattern = re.compile(r'^(\d+)=([A-Ga-g])$')
