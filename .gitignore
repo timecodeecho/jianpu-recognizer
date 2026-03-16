@@ -1,0 +1,7 @@
+venv-jpr/
+__pycache__/
+.paddlex/
+output/
+input/
+*.pyc
+.DS_Store
