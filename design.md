@@ -34,12 +34,13 @@
 |--------|------|
 | 去水印图片 | 清除水印后的简谱图片(PNG格式) |
 | MusicXML | 符合标准的音乐谱面文件，可导入其他软件 |
+| Debug Overlay | 可选：可视化检测结果图片 |
 
 ### 2.4 水印处理
 
 - 自动检测水印区域（可选功能）
-- 使用图像修复技术去除水印
-- 如果无水印则直接输出原图
+- 使用 HSV 颜色空间过滤去除水印
+- 形态学操作修复变细的笔画
 
 ---
 
@@ -65,23 +66,48 @@
 
 | 模块 | 职责 |
 |------|------|
-| `preprocessor` | 灰度化、降噪、**倾斜校正(霍夫变换)**、二值化 |
-| `watermark` | HSV颜色空间过滤提取黑色符号 + 形态学膨胀修复笔画 |
-| `ocr_recognizer` | PaddleOCR识别数字(1-7)、节拍、调号 |
-| `geometry_detector` | OpenCV检测高音点、低音点、减时线、延音线、小节线 |
-| `symbol_parser` | 上下文逻辑判断音符时值、节奏型、**区分延音线与减时线** |
-| `musicxml` | 生成MusicXML文件，**默认节拍4/4 + 警告提示** |
-| `main` | 命令行入口、流程编排 |
+| `preprocessor` | 灰度化、降噪、倾斜校正(霍夫变换)、二值化 |
+| `watermark` | HSV颜色空间过滤(V<160) + GaussianBlur + erode + MORPH_CLOSE 修复笔画 |
+| `ocr_recognizer` | PaddleOCR识别数字(1-7)、节拍、调号 + **BBox二次校准** |
+| `geometry_detector` | **OCR引导的局部搜索**检测高音点、低音点、减时线(投影法)、小节线(Hough) |
+| `symbol_parser` | 上下文逻辑判断音符时值、节奏型、区分延音线与减时线 |
+| `musicxml` | 生成MusicXML文件，默认节拍4/4，异常处理保护 |
+| `main` | 命令行入口、流程编排、Debug输出 |
 
-### 3.2 技术方案（非深度学习训练）
+### 3.2 核心技术方案
 
-| 任务 | 技术方案 |
+#### 3.2.1 水印去除
+
+| 步骤 | 技术 |
+|------|------|
+| HSV过滤 | 提取 V<160 的深色像素 |
+| 模糊 | GaussianBlur(3x3) 平滑边缘 |
+| 二值化 | threshold(100) 阈值 |
+| 修复 | erode(2x2) + MORPH_CLOSE(2x2) 让笔画变粗 |
+
+#### 3.2.2 OCR引导的几何检测
+
+**核心思想**: 以OCR识别的数字坐标为中心进行局部搜索，避免全图Hough变换的误报。
+
+| 符号 | 检测方法 |
 |------|----------|
-| **水印去除** | HSV颜色空间过滤：提取深色像素(V<180) → 反转得到白底黑字 → 形态学膨胀修复断开的笔画 |
-| **倾斜校正** | 霍夫变换(Hough Transform)检测水平线角度 → 旋转校正 |
-| **数字识别** | PaddleOCR 识别简谱数字(1-7)和节拍数字 |
-| **符号检测** | OpenCV几何特征检测：<br>- 高音点(音符上方小圆点)<br>- 低音点(音符下方小圆点)<br>- 减时线(短横线)<br>- 延音线/连音线(弧线)<br>- 小节线(竖线) |
-| **逻辑判断** | 结合上下文判断：<br>- 延音线：当前面是数字，后面是短横线 → 判定为延音线<br>- 时值计算：小节内节拍数、节奏型推断 |
+| 高音点 | 在数字上方 ROI (15x15) 内检测圆形轮廓 |
+| 低音点 | 在数字下方 ROI (15x15) 内检测圆形轮廓 |
+| 减时线 | **投影法**：数字下方 ROI 内水平像素扫描，检测黑色像素条带 |
+| 小节线 | HoughLinesP 检测竖线 + 边缘约束(>20%图高) + 距数字>40px |
+
+#### 3.2.3 BBox二次校准
+
+使用 cv2.boundingRect 对 OCR 返回的 bbox 进行像素级校准，确保红框紧紧包裹数字，不包含下方的减时线或上方的高音点。
+
+#### 3.2.4 Debug可视化
+
+生成 debug_overlay.png：
+- 红色框 = 数字bbox
+- 绿色线 = 减时线
+- 蓝色点 = 高音点
+- 青色点 = 低音点
+- 紫色线 = 小节线
 
 ### 3.3 核心技术选型
 
@@ -89,23 +115,25 @@
 |------|----------|------|
 | 图像处理 | OpenCV, Pillow | 图像预处理、形态学操作、几何特征检测 |
 | OCR识别 | PaddleOCR | 识别数字、调号、节拍等文字信息 |
-| 图像修复 | OpenCV inpainting | 水印去除 |
+| 水印去除 | HSV颜色空间 + 形态学 | 提取黑色符号并修复 |
 | MusicXML | music21 库 | 生成标准 MusicXML |
-| Python | Python 3.10+ | 用户指定 |
+| Python | Python 3.10+ | 项目要求 |
 
 ### 3.4 目录结构
 
 ```
 jianpu-recognizer/
 ├── main.py                 # 命令行入口
-├── config.py               # 配置
+├── config.py               # 配置参数
 ├── requirements.txt        # 依赖
+├── README.md               # 使用说明
+├── design.md               # 架构设计文档
 ├── modules/
 │   ├── __init__.py
 │   ├── preprocessor.py     # 图像预处理
 │   ├── watermark.py        # 水印检测/去除
-│   ├── ocr_recognizer.py  # PaddleOCR识别
-│   ├── geometry_detector.py # OpenCV几何特征检测
+│   ├── ocr_recognizer.py  # PaddleOCR识别 + BBox校准
+│   ├── geometry_detector.py # OCR引导的几何检测
 │   ├── symbol_parser.py   # 符号解析与逻辑判断
 │   └── musicxml.py        # MusicXML生成
 ├── input/                  # 输入图片目录
@@ -122,16 +150,24 @@ jianpu-recognizer/
    - 灰度化、降噪
    - 倾斜校正：霍夫变换检测水平线角度 → 旋转对齐
    - 二值化：Otsu法或自适应阈值
-3. 水印去除：颜色过滤提取黑色 → 剩余白底
-4. 符号识别
+3. 水印去除
+   - HSV颜色空间过滤 (V<160)
+   - GaussianBlur + threshold(100)
+   - erode + MORPH_CLOSE 修复笔画
+4. OCR识别
    - PaddleOCR识别数字(1-7)、节拍(如2/4)、调号(如1=C)
-   - OpenCV几何特征检测高音点、低音点、减时线、延音线、小节线
-5. 逻辑判断
-   - 上下文分析：区分延音线(-在两数字间)与减时线(-在数字下)
+   - BBox二次校准 (cv2.boundingRect)
+5. 几何检测 (OCR引导)
+   - 在每个数字附近局部搜索
+   - 投影法检测减时线
+   - Hough检测小节线
+6. 逻辑判断
+   - 上下文分析：区分延音线与减时线
    - 时值计算：小节内节拍计算
-6. 生成去水印图片
-7. 生成MusicXML文件
-   - 节拍默认值4/4，输出警告而非报错
+7. 生成输出
+   - 去水印图片 (*_no_watermark.png)
+   - Debug overlay (*_debug_overlay.png)
+   - MusicXML (*.musicxml)
 ```
 
 ---
@@ -139,13 +175,26 @@ jianpu-recognizer/
 ## 5. 使用方法
 
 ```bash
-# 运行命令
+# 基本用法
+python main.py input.jpg
+
+# 指定输出目录
 python main.py input.jpg --output-dir ./output
 
-# 验证输出
-- output/input_no_watermark.png  # 去水印图片
-- output/input.musicxml         # MusicXML文件
+# 查看详细输出
+python main.py input.jpg --verbose
+
+# 可视化检测结果
+python main.py input.jpg --verbose --visualize
 ```
+
+### 输出文件
+
+| 文件 | 说明 |
+|------|------|
+| `{input}_no_watermark.png` | 去水印后的图片 |
+| `{input}_debug_overlay.png` | 可视化检测结果(红色数字、绿色减时线、蓝色高音点、紫色小节线) |
+| `{input}.musicxml` | 可导入音乐软件的乐谱文件 |
 
 ---
 

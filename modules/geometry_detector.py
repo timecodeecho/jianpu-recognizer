@@ -16,6 +16,44 @@ class GeometryDetector:
     def __init__(self):
         pass
 
+    def _get_bbox_coords(self, bbox):
+        """Extract x and y coordinates from bbox (handles both list and numpy array formats).
+
+        Args:
+            bbox: Bounding box (4 points as [[x,y], ...] or numpy array)
+
+        Returns:
+            Tuple of (xs list, ys list)
+        """
+        if hasattr(bbox, 'flatten'):
+            # numpy array format - could be 4x2 or flat 8
+            flat = bbox.flatten()
+            if len(flat) == 8:
+                # Flat format: [x1,y1,x2,y2,x3,y3,x4,y4]
+                xs = [flat[0], flat[2], flat[4], flat[6]]
+                ys = [flat[1], flat[3], flat[5], flat[7]]
+            else:
+                # 4x2 format
+                xs = [flat[0], flat[2], flat[4], flat[6]]
+                ys = [flat[1], flat[3], flat[5], flat[7]]
+        else:
+            # List format: [[x,y], [x,y], [x,y], [x,y]]
+            xs = [p[0] for p in bbox]
+            ys = [p[1] for p in bbox]
+        return xs, ys
+
+    def _get_bbox_bounds(self, bbox):
+        """Get bounding box min/max coordinates.
+
+        Args:
+            bbox: Bounding box
+
+        Returns:
+            Tuple of (x1, x2, y1, y2)
+        """
+        xs, ys = self._get_bbox_coords(bbox)
+        return min(xs), max(xs), min(ys), max(ys)
+
     def detect_circles(self, binary_img: np.ndarray,
                        min_radius: int, max_radius: int) -> List[Dict]:
         """Detect circular shapes (note dots).
@@ -264,7 +302,7 @@ class GeometryDetector:
         return binary_img[y1:y2, x1:x2], x1, y1
 
     def detect_high_note_dots_near_number(self, binary_img: np.ndarray,
-                                          number_bbox: np.ndarray) -> Optional[Dict]:
+                                          number_bbox) -> Optional[Dict]:
         """Detect high note dots in the region above a number.
 
         Args:
@@ -274,9 +312,8 @@ class GeometryDetector:
         Returns:
             High note dot dict or None.
         """
-        # Get number center
-        xs = [p[0] for p in number_bbox]
-        ys = [p[1] for p in number_bbox]
+        # Get number center using helper
+        xs, ys = self._get_bbox_coords(number_bbox)
         center_x = sum(xs) / 4
         center_y = sum(ys) / 4
 
@@ -296,7 +333,7 @@ class GeometryDetector:
             circles = self.detect_circles(region, config.HIGH_NOTE_DOT_MIN_RADIUS, config.HIGH_NOTE_DOT_MAX_RADIUS)
 
             if circles:
-                # Adjust coordinates back to full image
+                # Adjust coordinates back to full image (GLOBAL coordinates)
                 circle = circles[0]
                 return {
                     "x": circle["x"] + x1,
@@ -308,7 +345,7 @@ class GeometryDetector:
         return None
 
     def detect_low_note_dots_near_number(self, binary_img: np.ndarray,
-                                          number_bbox: np.ndarray) -> Optional[Dict]:
+                                          number_bbox) -> Optional[Dict]:
         """Detect low note dots in the region below a number.
 
         Args:
@@ -318,9 +355,8 @@ class GeometryDetector:
         Returns:
             Low note dot dict or None.
         """
-        # Get number center
-        xs = [p[0] for p in number_bbox]
-        ys = [p[1] for p in number_bbox]
+        # Get number center using helper
+        xs, ys = self._get_bbox_coords(number_bbox)
         center_x = sum(xs) / 4
         center_y = sum(ys) / 4
 
@@ -351,7 +387,7 @@ class GeometryDetector:
         return None
 
     def detect_duration_lines_by_projection(self, binary_img: np.ndarray,
-                                            number_bbox: np.ndarray) -> List[Dict]:
+                                            number_bbox) -> List[Dict]:
         """Detect duration lines using horizontal projection method.
 
         Instead of Hough transform, scan the ROI below the number and detect
@@ -362,20 +398,19 @@ class GeometryDetector:
             number_bbox: Bounding box of the number.
 
         Returns:
-            List of duration line dicts.
+            List of duration line dicts with GLOBAL coordinates.
         """
-        # Get number bounding box
-        xs = [p[0] for p in number_bbox]
-        ys = [p[1] for p in number_bbox]
-        x1_num = int(min(xs))
-        x2_num = int(max(xs))
-        y_num_bottom = int(max(ys))
-        y_num_top = int(min(ys))
+        # Get number bounding box using helper
+        x1_num, x2_num, y_num_top, y_num_bottom = self._get_bbox_bounds(number_bbox)
+        x1_num = int(x1_num)
+        x2_num = int(x2_num)
+        y_num_bottom = int(y_num_bottom)
+        y_num_top = int(y_num_top)
         num_height = y_num_bottom - y_num_top
 
         h, w = binary_img.shape[:2]
 
-        # Define ROI below the number
+        # Define ROI below the number (in GLOBAL coordinates)
         roi_y1 = y_num_bottom + 2  # Start just below the number
         roi_y2 = min(h, y_num_bottom + num_height + 10)  # Extend by ~1 number height
         roi_x1 = max(0, x1_num - 5)
@@ -535,6 +570,9 @@ class GeometryDetector:
                                        numbers: List[Dict]) -> List[Dict]:
         """Detect bar lines using Hough Lines with relaxed constraints.
 
+        Only detect vertical lines within the Y band occupied by the numbers,
+        and filter out lines within 20px of image edges.
+
         Args:
             binary_img: Binary image.
             numbers: List of number dicts from OCR.
@@ -548,23 +586,48 @@ class GeometryDetector:
         bar_lines = []
         h, w = binary_img.shape[:2]
 
+        # Edge filter threshold
+        EDGE_MARGIN = 20
+
         # Get all number bboxes
         number_bboxes = []
         for num in numbers:
             bbox = num.get("bbox")
             if bbox is not None and len(bbox) >= 4:
-                xs = [p[0] for p in bbox]
-                ys = [p[1] for p in bbox]
+                # Handle both list and numpy array formats
+                if hasattr(bbox, '__iter__') and hasattr(bbox[0], '__iter__'):
+                    xs = [int(p[0]) for p in bbox]
+                    ys = [int(p[1]) for p in bbox]
+                elif hasattr(bbox, 'flatten'):
+                    # numpy array
+                    flat = bbox.flatten()
+                    xs = [int(flat[0]), int(flat[2]), int(flat[4]), int(flat[6])]
+                    ys = [int(flat[1]), int(flat[3]), int(flat[5]), int(flat[7])]
+                else:
+                    continue
+
                 number_bboxes.append({
                     "x1": min(xs),
                     "x2": max(xs),
                     "y1": min(ys),
                     "y2": max(ys),
                     "center_x": sum(xs) / 4,
+                    "center_y": sum(ys) / 4,
                 })
 
         if not number_bboxes:
             return []
+
+        # Calculate Y band occupied by numbers
+        num_y_min = min(nb["y1"] for nb in number_bboxes)
+        num_y_max = max(nb["y2"] for nb in number_bboxes)
+        num_y_center = sum(nb["center_y"] for nb in number_bboxes) / len(number_bboxes)
+
+        # Expand Y band slightly for bar line detection
+        # Bar lines should be near the Y level of the numbers
+        y_band_padding = 50  # Allow bar lines within 50px above/below the numbers
+        search_y_min = max(0, int(num_y_min - y_band_padding))
+        search_y_max = min(h, int(num_y_max + y_band_padding))
 
         # Calculate average number height
         heights = [nb["y2"] - nb["y1"] for nb in number_bboxes]
@@ -596,12 +659,24 @@ class GeometryDetector:
             if angle < 70:
                 continue
 
+            cx = (x1 + x2) / 2
+
+            # EDGE FILTER: Skip lines within 20px of image edges
+            if cx < EDGE_MARGIN or cx > w - EDGE_MARGIN:
+                continue
+
+            # Y BAND FILTER: Only accept lines that intersect with the number Y band
+            line_y_min = min(y1, y2)
+            line_y_max = max(y1, y2)
+
+            # Check if line overlaps with the number Y band
+            if line_y_max < search_y_min or line_y_min > search_y_max:
+                continue
+
             # Height check
             line_span = abs(y2 - y1)
             if line_span < min_bar_height:
                 continue
-
-            cx = (x1 + x2) / 2
 
             # Margin check: 40px away from any number (stricter)
             too_close = False
@@ -696,7 +771,7 @@ class GeometryDetector:
 
         Args:
             img: Input image (BGR).
-            ocr_numbers: List of OCR number results.
+            ocr_numbers: List of OCR number results (should be sorted by X position).
             geometry: Detection results.
 
         Returns:
@@ -709,16 +784,48 @@ class GeometryDetector:
             overlay = img.copy()
 
         # Draw number bounding boxes (RED)
-        for num in ocr_numbers:
+        for idx, num in enumerate(ocr_numbers):
             bbox = num.get("bbox", [])
             if len(bbox) >= 4:
-                pts = np.array(bbox, np.int32)
+                # Handle both list and numpy array formats
+                try:
+                    pts = np.array(bbox, np.int32)
+                except:
+                    # Handle flat numpy array
+                    if hasattr(bbox, 'flatten'):
+                        flat = bbox.flatten()
+                        pts = np.array([[flat[0], flat[1]], [flat[2], flat[3]],
+                                       [flat[4], flat[5]], [flat[6], flat[7]]], np.int32)
+                    else:
+                        continue
+
                 cv2.polylines(overlay, [pts], True, (0, 0, 255), 2)
+
+                # Calculate center
+                if hasattr(bbox[0], '__iter__') and not isinstance(bbox[0], str):
+                    xs = [p[0] for p in bbox]
+                    ys = [p[1] for p in bbox]
+                else:
+                    flat = bbox.flatten() if hasattr(bbox, 'flatten') else bbox
+                    xs = [flat[0], flat[2], flat[4], flat[6]]
+                    ys = [flat[1], flat[3], flat[5], flat[7]]
+                cx = int(sum(xs) / 4)
+                cy = int(sum(ys) / 4)
+
                 # Draw number value
-                cx = int(sum(p[0] for p in bbox) / 4)
-                cy = int(sum(p[1] for p in bbox) / 4)
                 cv2.putText(overlay, num.get("value", "?"), (cx - 5, cy + 5),
                            cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 255), 2)
+
+                # Draw INDEX (small number in top-left of bbox) to debug index matching
+                if hasattr(bbox[0], '__iter__') and not isinstance(bbox[0], str):
+                    x1 = min(p[0] for p in bbox)
+                    y1 = min(p[1] for p in bbox)
+                else:
+                    flat = bbox.flatten() if hasattr(bbox, 'flatten') else bbox
+                    x1 = min(flat[0], flat[2], flat[4], flat[6])
+                    y1 = min(flat[1], flat[3], flat[5], flat[7])
+                cv2.putText(overlay, f"[{idx}]", (x1, y1 - 5),
+                           cv2.FONT_HERSHEY_SIMPLEX, 0.3, (255, 255, 0), 1)
 
         # Draw duration lines (GREEN)
         for line in geometry.get("duration_lines", []):

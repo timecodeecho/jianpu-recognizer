@@ -168,6 +168,65 @@ def main():
 
     # Pass OCR numbers for guided local search
     ocr_numbers = ocr_results.get("numbers", [])
+
+    # Sort numbers by X position (left to right) for consistent indexing
+    # Also filter numbers that are too far from the main Y band (handle multi-row scores)
+    if ocr_numbers:
+        # Get Y positions to identify the main staff line
+        y_positions = []
+        for num in ocr_numbers:
+            bbox = num.get("bbox")
+            if bbox is None:
+                continue
+            # Handle both list and numpy array formats
+            try:
+                if hasattr(bbox, 'flatten'):
+                    flat = bbox.flatten()
+                    if len(flat) >= 8:
+                        ys = [flat[1], flat[3], flat[5], flat[7]]
+                    else:
+                        continue
+                else:
+                    if len(bbox) >= 4:
+                        ys = [p[1] for p in bbox]
+                    else:
+                        continue
+                y_positions.append((num, sum(ys) / 4))
+            except:
+                continue
+
+        if y_positions:
+            # Find the most common Y level (mode-like)
+            y_sorted = sorted([y for _, y in y_positions])
+            main_y = y_sorted[len(y_sorted) // 2]  # Median Y
+
+            # Filter numbers that are within 40px of the main Y level (strict)
+            filtered_numbers = []
+            for num, y in y_positions:
+                if abs(y - main_y) < 40:  # Strict threshold for single staff line
+                    filtered_numbers.append(num)
+
+            # Sort by X position
+            def get_bbox_x(num):
+                bbox = num.get("bbox")
+                if bbox is None:
+                    return 0
+                try:
+                    if hasattr(bbox, 'flatten'):
+                        flat = bbox.flatten()
+                        if len(flat) >= 8:
+                            xs = [flat[0], flat[2], flat[4], flat[6]]
+                            return min(xs)
+                    else:
+                        if len(bbox) >= 4:
+                            xs = [p[0] for p in bbox]
+                            return min(xs)
+                except:
+                    pass
+                return 0
+
+            ocr_numbers = sorted(filtered_numbers, key=get_bbox_x)
+
     geometry_results = geometry_detector.detect_geometry(binary, ocr_numbers)
 
     if args.verbose:
