@@ -115,13 +115,6 @@ class TestParseArgs(unittest.TestCase):
             args = main.parse_args()
             self.assertEqual(args.output_dir, "./output")
 
-    def test_parse_args_no_tilt_correction(self):
-        """Test parsing with no tilt correction flag."""
-        test_args = ["main.py", "input.jpg", "--no-tilt-correction"]
-        with mock.patch("sys.argv", test_args):
-            args = main.parse_args()
-            self.assertTrue(args.no_tilt_correction)
-
     def test_parse_args_gpu(self):
         """Test parsing with GPU flag."""
         test_args = ["main.py", "input.jpg", "--gpu"]
@@ -129,26 +122,40 @@ class TestParseArgs(unittest.TestCase):
             args = main.parse_args()
             self.assertTrue(args.gpu)
 
-    def test_parse_args_visualize(self):
-        """Test parsing with visualize flag."""
-        test_args = ["main.py", "input.jpg", "--visualize"]
-        with mock.patch("sys.argv", test_args):
-            args = main.parse_args()
-            self.assertTrue(args.visualize)
-
-    def test_parse_args_visualize_short(self):
-        """Test parsing with short visualize flag."""
-        test_args = ["main.py", "input.jpg", "-v"]
-        with mock.patch("sys.argv", test_args):
-            args = main.parse_args()
-            self.assertTrue(args.visualize)
-
     def test_parse_args_verbose(self):
         """Test parsing with verbose flag."""
         test_args = ["main.py", "input.jpg", "--verbose"]
         with mock.patch("sys.argv", test_args):
             args = main.parse_args()
             self.assertTrue(args.verbose)
+
+    def test_parse_args_beat_count(self):
+        """Test parsing with beat count."""
+        test_args = ["main.py", "input.jpg", "--beat-count", "3"]
+        with mock.patch("sys.argv", test_args):
+            args = main.parse_args()
+            self.assertEqual(args.beat_count, 3)
+
+    def test_parse_args_beat_type(self):
+        """Test parsing with beat type."""
+        test_args = ["main.py", "input.jpg", "--beat-type", "8"]
+        with mock.patch("sys.argv", test_args):
+            args = main.parse_args()
+            self.assertEqual(args.beat_type, 8)
+
+    def test_parse_args_tempo(self):
+        """Test parsing with tempo."""
+        test_args = ["main.py", "input.jpg", "--tempo", "120"]
+        with mock.patch("sys.argv", test_args):
+            args = main.parse_args()
+            self.assertEqual(args.tempo, 120)
+
+    def test_parse_args_no_debug(self):
+        """Test parsing with no debug flag."""
+        test_args = ["main.py", "input.jpg", "--no-debug"]
+        with mock.patch("sys.argv", test_args):
+            args = main.parse_args()
+            self.assertTrue(args.no_debug)
 
 
 if __name__ == "__main__":

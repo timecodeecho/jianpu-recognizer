@@ -2,15 +2,18 @@
 
 简谱图片识别工具 - 将简谱图片转换为 MusicXML 文件
 
+## 核心理念
+
+**TDD + 增量迭代**：从最简单的开始，逐步增加复杂度
+
 ## 功能特性
 
-- **图像预处理**: 灰度化、降噪、倾斜校正、二值化
-- **水印去除**: HSV颜色空间过滤，自动提取黑色符号并去除水印
+- **6阶段Pipeline**: 模块化设计，每阶段独立可测试
+- **水印去除**: HSV颜色空间过滤，自动提取黑色符号
 - **符号识别**:
   - PaddleOCR 识别简谱数字 (1-7) 和休止符 (0)
-  - 识别节拍 (如 4/4, 2/4) 和调号 (如 1=C)
   - OpenCV 检测高音点、低音点、减时线、小节线
-- **MusicXML 生成**: 输出标准的 MusicXML 文件，可导入 MuseScore、Finale 等音乐软件
+- **MusicXML 生成**: 输出标准的 MusicXML 文件
 
 ## 环境要求
 
@@ -41,7 +44,7 @@
    - paddlepaddle
    - paddleocr
    - music21
-   - pytest (开发依赖，用于单元测试)
+   - pytest (开发依赖)
 
 ## 使用方法
 
@@ -57,58 +60,102 @@ python main.py input.jpg
 python main.py input.jpg --output-dir ./output
 ```
 
-### 查看详细输出
+### 自定义参数
 
 ```bash
+# 自定义节拍 (默认 4/4)
+python main.py input.jpg --beat-count 3 --beat-type 4
+
+# 自定义速度 (默认 90 BPM)
+python main.py input.jpg --tempo 120
+
+# 不生成debug图片
+python main.py input.jpg --no-debug
+
+# 查看详细输出
 python main.py input.jpg --verbose
 ```
 
-### 完整示例
+### 命令行参数
 
-```bash
-# 进入项目目录
-cd jianpu-recognizer
+| 参数 | 说明 | 默认值 |
+|------|------|--------|
+| `--output-dir, -o` | 输出目录 | `./output` |
+| `--beat-count` | 每小节拍数 | `4` |
+| `--beat-type` | 拍号类型 | `4` |
+| `--tempo` | 速度BPM | `90` |
+| `--verbose` | 显示详细输出 | - |
+| `--no-debug` | 不生成debug图片 | - |
+| `--gpu` | 使用GPU加速 | - |
 
-# 激活虚拟环境
-source venv/bin/activate
+## 6阶段Pipeline
 
-# 运行识别
-python main.py input/anbianke.jpg --verbose
+```
+阶段0：水印去除          → 干净图片
+阶段1：基础符号识别      → 数字、圆点、减时线、小节线
+阶段2：单音符           → 音符+高音点/低音点+减时线 = 完整音符
+阶段3：小节             → 音符+小节线 = 小节
+阶段4：整行             → 多个小节 = 一行乐谱
+阶段5：完整曲谱         → 多行 = MusicXML
 ```
 
-## 输出文件
+### 阶段详情
 
-运行后会在输出目录生成以下文件：
+| 阶段 | 功能 | 输入 | 输出 |
+|------|------|------|------|
+| 0 | 水印去除 | 原始图片 | 干净图片 |
+| 1 | 符号识别 | 干净图片 | 数字、圆点、线条 |
+| 2 | 音符组合 | 符号 | 完整音符 |
+| 3 | 小节组合 | 音符 | 小节 |
+| 4 | 行组合 | 小节 | 行 |
+| 5 | MusicXML | 行 | MusicXML文件 |
 
-| 文件 | 说明 |
-|------|------|
-| `{input}_no_watermark.png` | 去水印后的图片 |
-| `{input}.musicxml` | 可导入音乐软件的乐谱文件 |
+## 音乐符号识别
 
-## 配置
+| 类别 | 符号 | 识别方式 |
+|------|------|---------|
+| **音符** | 1-7 | OCR识别 |
+| | 高音（上一点） | 圆点在数字上方 |
+| | 低音（下一点） | 圆点在数字下方 |
+| | 休止符0 | OCR识别0 |
+| **时值** | 四分音符 | 无减时线 |
+| | 八分音符 | 1条减时线 |
+| | 十六分音符 | 2条减时线 |
+| | 三十二分音符 | 3条减时线 |
+| **小节** | 小节线 | 竖线 |
+| | 终止线 | 双竖线 |
 
-编辑 `config.py` 可调整以下参数：
+## Debug Overlay 输出
 
-- 图像处理参数（降噪核大小、阈值等）
-- OCR 参数（语言、置信度阈值）
-- 几何检测参数（圆点半径、线条长度等）
-- MusicXML 参数（默认节拍、速度等）
+每阶段会生成标注图片（可用 `--no-debug` 禁用）：
+
+```
+output/
+├── {input}_stage0_no_watermark.png  # 去水印结果
+├── {input}_stage1_symbols.png       # 符号标注
+│   ├── 数字：红色框
+│   ├── 高音点：蓝色圆点
+│   ├── 低音点：青色圆点
+│   ├── 减时线：绿色线
+│   └── 小节线：紫红色线
+├── {input}_stage2_notes.png         # 音符标注
+├── {input}_stage3_bars.png          # 小节分组
+├── {input}_stage4_row.png           # 行分隔
+└── {input}.musicxml                 # 最终输出
+```
 
 ## 测试
 
-项目包含 133 个单元测试，覆盖所有核心模块。
+项目包含单元测试，覆盖所有核心模块。
 
 ### 运行测试
 
 ```bash
-# 安装测试依赖
-pip install pytest
-
 # 运行所有测试
 python -m pytest tests/ -v
 
 # 运行特定模块测试
-python -m pytest tests/test_config.py -v
+python -m pytest tests/test_stages.py -v
 
 # 显示详细输出
 python -m pytest tests/ -v --tb=short
@@ -116,42 +163,35 @@ python -m pytest tests/ -v --tb=short
 
 ### 测试覆盖
 
-| 模块 | 测试数量 | 测试内容 |
-|------|---------|---------|
-| config.py | 11 | 配置参数验证 |
-| preprocessor.py | 15 | 图像预处理（灰度化、降噪、倾斜校正、二值化）|
-| watermark.py | 9 | 水印去除（HSV颜色过滤）|
-| ocr_recognizer.py | 15 | OCR识别（数字、节拍、调号提取）|
-| geometry_detector.py | 27 | 几何检测（圆点、线条、小节线）|
-| symbol_parser.py | 22 | 符号解析（时值计算、节奏型识别）|
-| musicxml.py | 19 | MusicXML生成 |
-| main.py | 15 | 命令行入口和参数验证 |
+| 模块 | 测试内容 |
+|------|---------|
+| test_config.py | 配置参数验证 |
+| test_main.py | 命令行入口和参数解析 |
+| test_stages.py | 所有阶段模块 |
 
 ## 项目结构
 
 ```
 jianpu-recognizer/
-├── main.py                 # 命令行入口
-├── config.py               # 配置文件
-├── requirements.txt        # Python 依赖
-├── tests/                  # 单元测试
+├── main.py                     # 主入口
+├── config.py                   # 配置
+├── stages/                     # 阶段模块
+│   ├── __init__.py
+│   ├── pipeline.py            # Pipeline串联
+│   ├── stage0_watermark.py    # 阶段0：水印去除
+│   ├── stage1_symbols.py      # 阶段1：符号识别
+│   ├── stage2_notes.py        # 阶段2：音符组合
+│   ├── stage3_bars.py        # 阶段3：小节组合
+│   ├── stage4_row.py         # 阶段4：行组合
+│   ├── stage5_musicxml.py    # 阶段5：MusicXML输出
+│   ├── ocr_recognizer.py     # OCR识别
+│   └── geometry_detector.py  # 几何检测
+├── tests/                     # 单元测试
 │   ├── test_config.py
-│   ├── test_preprocessor.py
-│   ├── test_watermark.py
-│   ├── test_ocr_recognizer.py
-│   ├── test_geometry_detector.py
-│   ├── test_symbol_parser.py
-│   ├── test_musicxml.py
-│   └── test_main.py
-├── modules/
-│   ├── preprocessor.py     # 图像预处理
-│   ├── watermark.py        # 水印检测/去除
-│   ├── ocr_recognizer.py  # PaddleOCR 识别
-│   ├── geometry_detector.py # OpenCV 几何特征检测
-│   ├── symbol_parser.py   # 符号解析
-│   └── musicxml.py        # MusicXML 生成
-├── input/                  # 输入图片目录
-└── output/                 # 输出目录
+│   ├── test_main.py
+│   └── test_stages.py
+├── input/                     # 输入图片
+└── output/                    # 输出目录
 ```
 
 ## 技术栈
@@ -160,6 +200,13 @@ jianpu-recognizer/
 - **OCR 识别**: PaddleOCR
 - **MusicXML**: music21
 - **Python**: 3.10+
+
+## 简化方向
+
+1. **不识别曲名/作者/节拍/调号** - 默认4/4拍、C调
+2. **节拍默认值**: 4/4（用户在MusicXML中手动调整）
+3. **调号默认值**: C调
+4. **水印处理**: HSV过滤，轻量级方案
 
 ## 注意事项
 
